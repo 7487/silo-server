@@ -2,11 +2,166 @@ package historyimport
 
 import (
 	"context"
+	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type recordedWatchlistTitle struct {
+	userID    int
+	profileID string
+	title     WatchlistTitle
+	addedAt   time.Time
+}
+
+type recordingWatchlistTitles struct {
+	added    []recordedWatchlistTitle
+	inserted bool
+	err      error
+}
+
+func (r *recordingWatchlistTitles) AddWatchlistTitle(_ context.Context, userID int, profileID string, title WatchlistTitle, addedAt time.Time) (bool, error) {
+	r.added = append(r.added, recordedWatchlistTitle{userID: userID, profileID: profileID, title: title, addedAt: addedAt})
+	return r.inserted, r.err
+}
+
+func TestImportStoresPlexWatchlistTitleOutsideTheLibrary(t *testing.T) {
+	t.Parallel()
+
+	at := time.Date(2026, time.December, 12, 17, 12, 22, 0, time.UTC)
+	titles := &recordingWatchlistTitles{inserted: true}
+	summary := ExecutionSummary{}
+	applier := runApplier{
+		service: &Service{watchlistTitles: titles},
+		run:     &Run{UserID: 42, ProfileID: "profile-1"},
+		summary: &summary,
+	}
+	episodes := []importedEpisode{}
+	applier.applyRecord(t.Context(), Record{
+		Kind: KindMovie, Title: "Focker In-Law", Year: 2026,
+		TMDBID: "1400336", IMDbID: "tt34966140", TVDBID: "367669",
+		Watchlisted: true, UpdatedAt: at,
+	}, nil, `no tmdb_id match for "1400336"`, &episodes)
+
+	if summary.Fetched != 1 || summary.Matched != 1 || summary.Unmatched != 0 || summary.WatchlistAdded != 1 {
+		t.Fatalf("summary = %+v, want fetched=1 matched=1 unmatched=0 watchlist_added=1", summary)
+	}
+	if len(titles.added) != 1 {
+		t.Fatalf("added titles = %d, want 1", len(titles.added))
+	}
+	want := recordedWatchlistTitle{
+		userID: 42, profileID: "profile-1", addedAt: at,
+		title: WatchlistTitle{
+			Kind: KindMovie, TMDBID: 1400336, IMDbID: "tt34966140", TVDBID: 367669,
+			Title: "Focker In-Law", Year: 2026,
+		},
+	}
+	if got := titles.added[0]; got != want {
+		t.Fatalf("added title = %+v, want %+v", got, want)
+	}
+}
+
+func TestImportDoesNotCountAnExistingWatchlistTitleAgain(t *testing.T) {
+	t.Parallel()
+
+	titles := &recordingWatchlistTitles{inserted: false}
+	summary := ExecutionSummary{}
+	applier := runApplier{
+		service: &Service{watchlistTitles: titles},
+		run:     &Run{UserID: 42, ProfileID: "profile-1"},
+		summary: &summary,
+	}
+	episodes := []importedEpisode{}
+	applier.applyRecord(t.Context(), Record{
+		Kind: KindSeries, Title: "Einstein", TMDBID: "289566", Watchlisted: true,
+	}, nil, `no tmdb_id match for "289566"`, &episodes)
+
+	if summary.Fetched != 1 || summary.Matched != 1 || summary.Unmatched != 0 || summary.WatchlistAdded != 0 {
+		t.Fatalf("summary = %+v, want one handled existing title", summary)
+	}
+}
+
+func TestImportLeavesWatchlistTitlesWithInvalidTMDBIDsUnmatched(t *testing.T) {
+	t.Parallel()
+
+	for _, tmdbID := range []string{"", "0", "-1", "not-a-number", "999999999999999999999999999"} {
+		t.Run(tmdbID, func(t *testing.T) {
+			titles := &recordingWatchlistTitles{inserted: true}
+			summary := ExecutionSummary{}
+			applier := runApplier{service: &Service{watchlistTitles: titles}, run: &Run{}, summary: &summary}
+			episodes := []importedEpisode{}
+			applier.applyRecord(t.Context(), Record{Kind: KindMovie, Title: "Invalid", TMDBID: tmdbID, Watchlisted: true}, nil, "no catalog match", &episodes)
+
+			if len(titles.added) != 0 {
+				t.Fatalf("title writer calls = %d, want 0", len(titles.added))
+			}
+			if summary.Matched != 0 || summary.Unmatched != 1 || summary.WatchlistAdded != 0 {
+				t.Fatalf("summary = %+v, want one unmatched title", summary)
+			}
+		})
+	}
+}
+
+func TestImportReportsNonLibraryWatchlistWriteFailure(t *testing.T) {
+	t.Parallel()
+
+	titles := &recordingWatchlistTitles{err: errors.New("database unavailable")}
+	summary := ExecutionSummary{}
+	applier := runApplier{service: &Service{watchlistTitles: titles}, run: &Run{}, summary: &summary}
+	episodes := []importedEpisode{}
+	applier.applyRecord(t.Context(), Record{Kind: KindMovie, Title: "Example", TMDBID: "123", Watchlisted: true}, nil, "no catalog match", &episodes)
+
+	if summary.Matched != 1 || summary.Unmatched != 0 || summary.WatchlistAdded != 0 {
+		t.Fatalf("summary = %+v, want handled title with no watchlist addition", summary)
+	}
+	if len(summary.Warnings) != 1 || !strings.Contains(summary.Warnings[0], "database unavailable") {
+		t.Fatalf("warnings = %v, want title writer failure", summary.Warnings)
+	}
+}
+
+func TestUnmatchedSamplesDescribeImportIntents(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		record Record
+		want   []string
+	}{
+		{name: "watchlist without TMDB", record: Record{Kind: KindSeries, Title: "Department Q", TVDBID: "327217", Watchlisted: true}, want: []string{ImportIntentWatchlist}},
+		{name: "history favorite and rating", record: Record{Kind: KindMovie, Title: "Example", Played: true, Favorite: true, Rating: 8}, want: []string{ImportIntentHistory, ImportIntentFavorites, ImportIntentRatings}},
+		{name: "rating only", record: Record{Kind: KindMovie, Title: "Example", Rating: 7, NoWatchState: true}, want: []string{ImportIntentRatings}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			summary := ExecutionSummary{}
+			applier := runApplier{service: &Service{}, run: &Run{}, summary: &summary}
+			episodes := []importedEpisode{}
+			applier.applyRecord(t.Context(), tt.record, nil, "no catalog match", &episodes)
+
+			if len(summary.UnmatchedSamples) != 1 {
+				t.Fatalf("unmatched samples = %d, want 1", len(summary.UnmatchedSamples))
+			}
+			if got := summary.UnmatchedSamples[0].Intents; !slices.Equal(got, tt.want) {
+				t.Fatalf("intents = %v, want %v", got, tt.want)
+			}
+			public := PublicRun(Run{UnmatchedSamples: summary.UnmatchedSamples})
+			if got := public.UnmatchedSamples[0].Reason; !strings.Contains(got, ": No matching catalog item was imported.") {
+				t.Fatalf("public reason = %q, want an intent label and sanitized reason", got)
+			}
+			if got := public.UnmatchedSamples[0].Intents; got != nil {
+				t.Fatalf("public intents = %v, want nil", got)
+			}
+			if got := summary.UnmatchedSamples[0].Intents; !slices.Equal(got, tt.want) {
+				t.Fatalf("stored intents changed to %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
 
 type staticWatchlistProvider struct {
 	records []Record

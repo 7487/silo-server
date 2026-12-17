@@ -28,6 +28,11 @@ const (
 	KindSeries  = "series"
 	KindSeason  = "season"
 	KindEpisode = "episode"
+
+	ImportIntentHistory   = "history"
+	ImportIntentWatchlist = "watchlist"
+	ImportIntentFavorites = "favorites"
+	ImportIntentRatings   = "ratings"
 )
 
 const (
@@ -188,10 +193,22 @@ type AdminRunOptions struct {
 }
 
 type UnmatchedSample struct {
-	Kind   string `json:"kind"`
-	Title  string `json:"title"`
-	Year   int    `json:"year,omitempty"`
-	Reason string `json:"reason"`
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title"`
+	Year    int      `json:"year,omitempty"`
+	Reason  string   `json:"reason"`
+	Intents []string `json:"intents,omitempty"`
+}
+
+// WatchlistTitle is a movie or series the source account watchlisted but the
+// local catalog does not have.
+type WatchlistTitle struct {
+	Kind   string
+	TMDBID int
+	IMDbID string
+	TVDBID int
+	Title  string
+	Year   int
 }
 
 type Record struct {

@@ -73,6 +73,9 @@ type Service struct {
 	signals SignalsChangedNotifier
 	// ratings writes imported ratings (see SetRatingsWriter).
 	ratings RatingsWriter
+	// watchlistTitles stores imported watchlist entries the catalog does not
+	// have. Nil preserves the previous unmatched behavior when it is not wired.
+	watchlistTitles WatchlistTitles
 }
 
 func NewService(bgContext context.Context, repo *Repository, storeProvider userstore.UserStoreProvider) *Service {
@@ -630,10 +633,11 @@ func (a *runApplier) recordUnmatched(record Record, reason string) {
 	}
 	if len(summary.UnmatchedSamples) < maxUnmatchedSamples {
 		summary.UnmatchedSamples = append(summary.UnmatchedSamples, UnmatchedSample{
-			Kind:   record.Kind,
-			Title:  recordTitle(record),
-			Year:   record.Year,
-			Reason: reason,
+			Kind:    record.Kind,
+			Title:   recordTitle(record),
+			Year:    record.Year,
+			Reason:  reason,
+			Intents: recordImportIntents(record),
 		})
 	}
 	if summary.Unmatched <= maxUnmatchedLogSamples {
@@ -650,6 +654,16 @@ func (a *runApplier) applyRecord(ctx context.Context, record Record, match *Matc
 	}
 	if match == nil {
 		if !record.RepeatOfWatch {
+			inserted, handled, err := s.addWatchlistTitle(ctx, run.UserID, run.ProfileID, record)
+			if handled {
+				summary.Matched++
+				if err != nil {
+					addRunWarning(summary, err.Error())
+				} else if inserted {
+					summary.WatchlistAdded++
+				}
+				return
+			}
 			a.recordUnmatched(record, reason)
 		}
 		return
@@ -936,6 +950,7 @@ func (s *Service) logUnmatched(runID string, processed int, record Record, reaso
 		"series_tmdb_id", record.SeriesTMDBID,
 		"series_imdb_id", record.SeriesIMDbID,
 		"series_tvdb_id", record.SeriesTVDBID,
+		"intents", recordImportIntents(record),
 		"reason", reason,
 	)
 }

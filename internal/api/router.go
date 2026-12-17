@@ -2762,6 +2762,9 @@ func newChiRouter(deps Dependencies) chi.Router {
 	if deps.DB != nil {
 		historyRepo := historyimport.NewRepository(deps.DB, deps.SecretCipher)
 		historyImportSvc = historyimport.NewService(deps.AppContext, historyRepo, deps.UserStoreProvider)
+		if watchlistTitles != nil {
+			historyImportSvc.SetWatchlistTitles(historyImportWatchlistTitles{titles: watchlistTitles.WatchSync(nil)})
+		}
 		// One policy for every media server address a user supplies.
 		localNetworkAccess := historyimport.NewLocalNetworkAccess(settingsRepo, historyRepo)
 		historyImportSvc.SetLocalNetworkAccess(localNetworkAccess)

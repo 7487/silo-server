@@ -250,6 +250,27 @@ func PublicUnmatchedReason(diagnostic string) string {
 	return GenericUnmatchedReason
 }
 
+func publicUnmatchedReasonWithIntents(intents []string, diagnostic string) string {
+	labels := make([]string, 0, len(intents))
+	for _, intent := range intents {
+		switch intent {
+		case ImportIntentHistory:
+			labels = append(labels, "History")
+		case ImportIntentWatchlist:
+			labels = append(labels, "Watchlist")
+		case ImportIntentFavorites:
+			labels = append(labels, "Favorites")
+		case ImportIntentRatings:
+			labels = append(labels, "Ratings")
+		}
+	}
+	reason := PublicUnmatchedReason(diagnostic)
+	if len(labels) == 0 {
+		return reason
+	}
+	return strings.Join(labels, " / ") + ": " + reason
+}
+
 // GenericRunError is the monitor text for a stored failure that is not one of
 // the messages written for users.
 const GenericRunError = "The import failed. Review the source configuration before starting a new run."
@@ -284,7 +305,8 @@ func PublicRun(run Run) Run {
 		samples := make([]UnmatchedSample, len(run.UnmatchedSamples))
 		copy(samples, run.UnmatchedSamples)
 		for i := range samples {
-			samples[i].Reason = PublicUnmatchedReason(samples[i].Reason)
+			samples[i].Reason = publicUnmatchedReasonWithIntents(samples[i].Intents, samples[i].Reason)
+			samples[i].Intents = nil
 		}
 		run.UnmatchedSamples = samples
 	}

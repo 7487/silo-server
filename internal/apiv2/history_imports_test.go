@@ -94,7 +94,7 @@ func fixtureHistoryImports() *fakeHistoryImports {
 		runs: []historyimport.Run{
 			{ID: "run-3", UserID: 1, ProfileID: "p-owner", SourceType: "plex", ConnectionMode: "plex_oauth", Status: "running", CreatedAt: fixedTime().Add(2 * time.Hour), StartedAt: &started},
 			{ID: "run-2", UserID: 1, ProfileID: "p-owner", SourceType: "emby", ConnectionMode: "connect", Status: "completed", MappingID: &mapping, Fetched: 4, Matched: 3, Unmatched: 1,
-				Warnings: []string{"one title skipped"}, UnmatchedSamples: []historyimport.UnmatchedSample{{Kind: "movie", Title: "Example", Year: 2021, Reason: "no catalog match"}},
+				Warnings: []string{"one title skipped"}, UnmatchedSamples: []historyimport.UnmatchedSample{{Kind: "movie", Title: "Example", Year: 2021, Reason: "no catalog match", Intents: []string{historyimport.ImportIntentHistory}}},
 				CreatedAt: fixedTime().Add(time.Hour), StartedAt: &started, CompletedAt: &started},
 			{ID: "run-1", UserID: 1, ProfileID: "p-owner", SourceType: "jellyfin", ConnectionMode: "custom", Status: "failed", ErrorMessage: "boom", CreatedAt: fixedTime()},
 			{ID: "run-other", UserID: 2, ProfileID: "p-primary", SourceType: "plex", ConnectionMode: "predefined", Status: "queued", CreatedAt: fixedTime()},
@@ -235,7 +235,7 @@ func TestGetHistoryImportRun(t *testing.T) {
 		t.Fatal(rec.Body.String())
 	}
 	if !strings.Contains(rec.Body.String(), `"mapping_id":"3","fetched":4,"matched":3,"unmatched":1`) ||
-		!strings.Contains(rec.Body.String(), `"unmatched_samples":[{"kind":"movie","title":"Example","year":2021,"reason":"No matching catalog item was imported."}]`) ||
+		!strings.Contains(rec.Body.String(), `"unmatched_samples":[{"kind":"movie","title":"Example","year":2021,"reason":"History: No matching catalog item was imported."}]`) ||
 		!strings.Contains(rec.Body.String(), `"started_at":"2026-01-02T03:04:06.678Z","completed_at":"2026-01-02T03:04:06.678Z"`) {
 		t.Fatalf("body = %s", rec.Body.String())
 	}

@@ -50,7 +50,7 @@
           "kind": "movie",
           "title": "Example",
           "year": 2021,
-          "reason": "No matching catalog item was imported."
+          "reason": "History: No matching catalog item was imported."
         }
       ],
       "created_at": "2026-01-02T04:04:05.678Z",
