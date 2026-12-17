@@ -26,20 +26,20 @@ func (s *Service) SetWatchlistTitles(titles WatchlistTitles) {
 // not have. handled is false when the record has no usable TMDB identity or
 // the title store is unavailable, so the caller can keep reporting it as
 // unmatched.
-func (s *Service) addWatchlistTitle(ctx context.Context, userID int, profileID string, record Record) (inserted, handled bool, err error) {
+func (s *Service) addWatchlistTitle(ctx context.Context, userID int, profileID string, record Record, reason string) (inserted, handled bool, err error) {
 	if s.watchlistTitles == nil || !record.Watchlisted || (record.Kind != KindMovie && record.Kind != KindSeries) {
 		return false, false, nil
 	}
-	tmdbID, ok := positiveProviderID(record.TMDBID)
-	if !ok {
+	// An ambiguous match or a failed lookup also leaves match nil.
+	if !strings.HasPrefix(reason, noMatchReasonPrefix) {
 		return false, false, nil
 	}
-	tvdbID, ok := positiveProviderID(record.TVDBID)
-	if !ok {
-		tvdbID = 0
+	tmdbID := positiveProviderID(record.TMDBID)
+	if tmdbID == 0 {
+		return false, false, nil
 	}
 	title := WatchlistTitle{
-		Kind: record.Kind, TMDBID: tmdbID, IMDbID: strings.TrimSpace(record.IMDbID), TVDBID: tvdbID,
+		Kind: record.Kind, TMDBID: tmdbID, IMDbID: strings.TrimSpace(record.IMDbID), TVDBID: positiveProviderID(record.TVDBID),
 		Title: record.Title, Year: record.Year,
 	}
 	inserted, err = s.watchlistTitles.AddWatchlistTitle(ctx, userID, profileID, title, record.UpdatedAt)
@@ -49,9 +49,13 @@ func (s *Service) addWatchlistTitle(ctx context.Context, userID int, profileID s
 	return inserted, true, nil
 }
 
-func positiveProviderID(raw string) (int, bool) {
-	id, err := strconv.Atoi(strings.TrimSpace(raw))
-	return id, err == nil && id > 0
+// watchlist_titles stores both numeric provider IDs as PostgreSQL integers.
+func positiveProviderID(raw string) int {
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 32)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return int(id)
 }
 
 func recordImportIntents(record Record) []string {

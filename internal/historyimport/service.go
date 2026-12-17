@@ -654,7 +654,7 @@ func (a *runApplier) applyRecord(ctx context.Context, record Record, match *Matc
 	}
 	if match == nil {
 		if !record.RepeatOfWatch {
-			inserted, handled, err := s.addWatchlistTitle(ctx, run.UserID, run.ProfileID, record)
+			inserted, handled, err := s.addWatchlistTitle(ctx, run.UserID, run.ProfileID, record, reason)
 			if handled {
 				summary.Matched++
 				if err != nil {

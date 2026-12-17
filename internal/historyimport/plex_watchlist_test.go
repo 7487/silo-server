@@ -86,16 +86,23 @@ func TestImportDoesNotCountAnExistingWatchlistTitleAgain(t *testing.T) {
 	}
 }
 
-func TestImportLeavesWatchlistTitlesWithInvalidTMDBIDsUnmatched(t *testing.T) {
+func TestImportLeavesUnresolvedWatchlistTitlesUnmatched(t *testing.T) {
 	t.Parallel()
 
-	for _, tmdbID := range []string{"", "0", "-1", "not-a-number", "999999999999999999999999999"} {
-		t.Run(tmdbID, func(t *testing.T) {
+	for _, tt := range []struct{ name, tmdbID, reason string }{
+		{"missing", "", `no tvdb_id match for "123"`},
+		{"non-positive", "-1", `no tmdb_id match for "-1"`},
+		{"malformed", "x", `no tmdb_id match for "x"`},
+		{"outside database range", "2147483648", `no tmdb_id match for "2147483648"`},
+		{"ambiguous", "123", `ambiguous tmdb_id match for "123" (2 rows)`},
+		{"lookup failed", "123", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			titles := &recordingWatchlistTitles{inserted: true}
 			summary := ExecutionSummary{}
 			applier := runApplier{service: &Service{watchlistTitles: titles}, run: &Run{}, summary: &summary}
 			episodes := []importedEpisode{}
-			applier.applyRecord(t.Context(), Record{Kind: KindMovie, Title: "Invalid", TMDBID: tmdbID, Watchlisted: true}, nil, "no catalog match", &episodes)
+			applier.applyRecord(t.Context(), Record{Kind: KindMovie, TMDBID: tt.tmdbID, Watchlisted: true}, nil, tt.reason, &episodes)
 
 			if len(titles.added) != 0 {
 				t.Fatalf("title writer calls = %d, want 0", len(titles.added))
@@ -114,7 +121,7 @@ func TestImportReportsNonLibraryWatchlistWriteFailure(t *testing.T) {
 	summary := ExecutionSummary{}
 	applier := runApplier{service: &Service{watchlistTitles: titles}, run: &Run{}, summary: &summary}
 	episodes := []importedEpisode{}
-	applier.applyRecord(t.Context(), Record{Kind: KindMovie, Title: "Example", TMDBID: "123", Watchlisted: true}, nil, "no catalog match", &episodes)
+	applier.applyRecord(t.Context(), Record{Kind: KindMovie, Title: "Example", TMDBID: "123", Watchlisted: true}, nil, `no tmdb_id match for "123"`, &episodes)
 
 	if summary.Matched != 1 || summary.Unmatched != 0 || summary.WatchlistAdded != 0 {
 		t.Fatalf("summary = %+v, want handled title with no watchlist addition", summary)
